@@ -1,0 +1,16 @@
+# Rust build artifacts
+/target/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# WifiAudit output
+/logs/
+/reports/
+
+# OS files
+.DS_Store
+Thumbs.db

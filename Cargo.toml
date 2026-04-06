@@ -1,0 +1,43 @@
+[package]
+name = "wifiaudit"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "WiFi connection diagnostic and monitoring tool"
+license = "MIT"
+
+[[bin]]
+name = "wifiaudit"
+path = "src/main.rs"
+
+[dependencies]
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# CLI
+clap = { version = "4.5", features = ["derive"] }
+
+# Networking
+surge-ping = "0.8"
+hickory-resolver = "0.24"
+
+# Serialization / CSV
+serde = { version = "1", features = ["derive"] }
+csv = "1"
+
+# Time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Error handling
+anyhow = "1"
+thiserror = "1"
+
+# Terminal output
+colored = "2"
+
+# Network utilities
+default-net = "0.15"
