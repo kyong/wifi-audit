@@ -20,7 +20,10 @@ pub struct RssiResult {
 impl std::fmt::Display for RssiResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let ssid = self.ssid.as_deref().unwrap_or("Unknown");
-        let rssi = self.rssi_dbm.map(|v| format!("{} dBm", v)).unwrap_or_else(|| "N/A".to_string());
+        let rssi = self
+            .rssi_dbm
+            .map(|v| format!("{} dBm", v))
+            .unwrap_or_else(|| "N/A".to_string());
         let quality = match self.severity {
             Severity::Ok => "Good",
             Severity::Warn => "Fair",
@@ -60,10 +63,22 @@ pub async fn run_rssi_monitor(records: &mut Vec<MeasurementRecord>) -> Result<Rs
             severity: format!("{}", result.severity),
             detail: format!(
                 "ch={}, noise={}, snr={}, tx_rate={}",
-                result.channel.map(|v| v.to_string()).unwrap_or_else(|| "?".to_string()),
-                result.noise_dbm.map(|v| format!("{}dBm", v)).unwrap_or_else(|| "?".to_string()),
-                result.snr.map(|v| format!("{}dB", v)).unwrap_or_else(|| "?".to_string()),
-                result.tx_rate.map(|v| format!("{}Mbps", v)).unwrap_or_else(|| "?".to_string()),
+                result
+                    .channel
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "?".to_string()),
+                result
+                    .noise_dbm
+                    .map(|v| format!("{}dBm", v))
+                    .unwrap_or_else(|| "?".to_string()),
+                result
+                    .snr
+                    .map(|v| format!("{}dB", v))
+                    .unwrap_or_else(|| "?".to_string()),
+                result
+                    .tx_rate
+                    .map(|v| format!("{}Mbps", v))
+                    .unwrap_or_else(|| "?".to_string()),
             ),
         });
     }
@@ -101,12 +116,24 @@ pub fn print_rssi_result(result: &RssiResult) {
     }
     if let Some(snr) = result.snr {
         let snr_str = format!("{} dB", snr);
-        let colored_snr = if snr >= 25 { snr_str.green() } else if snr >= 15 { snr_str.yellow() } else { snr_str.red() };
+        let colored_snr = if snr >= 25 {
+            snr_str.green()
+        } else if snr >= 15 {
+            snr_str.yellow()
+        } else {
+            snr_str.red()
+        };
         println!("  SNR:      {}", colored_snr);
     }
-    if let Some(ch) = result.channel { println!("  Channel:  {}", ch); }
-    if let Some(tx) = result.tx_rate { println!("  TX Rate:  {} Mbps", tx); }
-    if let Some(ref sec) = result.security { println!("  Security: {}", sec); }
+    if let Some(ch) = result.channel {
+        println!("  Channel:  {}", ch);
+    }
+    if let Some(tx) = result.tx_rate {
+        println!("  TX Rate:  {} Mbps", tx);
+    }
+    if let Some(ref sec) = result.security {
+        println!("  Security: {}", sec);
+    }
     println!();
 }
 
@@ -115,7 +142,13 @@ fn signal_bar(rssi: i32) -> String {
     let filled = "█".repeat(level);
     let empty = "░".repeat(10 - level);
     let bar = format!("{}{}", filled, empty);
-    if level >= 7 { bar.green().to_string() } else if level >= 4 { bar.yellow().to_string() } else { bar.red().to_string() }
+    if level >= 7 {
+        bar.green().to_string()
+    } else if level >= 4 {
+        bar.yellow().to_string()
+    } else {
+        bar.red().to_string()
+    }
 }
 
 #[cfg(test)]

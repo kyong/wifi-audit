@@ -74,7 +74,12 @@ pub fn switch_targets() -> Vec<String> {
     ]
 }
 
-async fn ping_raw(client: &Client, target: IpAddr, seq: u16, ping_timeout: Duration) -> Result<PingResult> {
+async fn ping_raw(
+    client: &Client,
+    target: IpAddr,
+    seq: u16,
+    ping_timeout: Duration,
+) -> Result<PingResult> {
     let payload = [0u8; 56];
     let mut pinger = client.pinger(target, PingIdentifier(rand_id())).await;
     pinger.timeout(ping_timeout);
@@ -83,11 +88,21 @@ async fn ping_raw(client: &Client, target: IpAddr, seq: u16, ping_timeout: Durat
         Ok((_reply, dur)) => {
             let rtt_ms = dur.as_secs_f64() * 1000.0;
             let severity = assess_rtt(rtt_ms);
-            Ok(PingResult { target: target.to_string(), rtt_ms: Some(rtt_ms), success: true, severity })
+            Ok(PingResult {
+                target: target.to_string(),
+                rtt_ms: Some(rtt_ms),
+                success: true,
+                severity,
+            })
         }
         Err(e) => {
             debug!("Ping to {} failed: {}", target, e);
-            Ok(PingResult { target: target.to_string(), rtt_ms: None, success: false, severity: Severity::Error })
+            Ok(PingResult {
+                target: target.to_string(),
+                rtt_ms: None,
+                success: false,
+                severity: Severity::Error,
+            })
         }
     }
 }
@@ -97,13 +112,25 @@ fn ping_fallback(target: &str, count: u32, ping_timeout: Duration) -> Result<Pin
 
     #[cfg(target_os = "macos")]
     let output = StdCommand::new("ping")
-        .args(["-c", &count.to_string(), "-W", &(timeout_secs * 1000).to_string(), target])
+        .args([
+            "-c",
+            &count.to_string(),
+            "-W",
+            &(timeout_secs * 1000).to_string(),
+            target,
+        ])
         .output()
         .context("Failed to execute ping command")?;
 
     #[cfg(target_os = "linux")]
     let output = StdCommand::new("ping")
-        .args(["-c", &count.to_string(), "-W", &timeout_secs.to_string(), target])
+        .args([
+            "-c",
+            &count.to_string(),
+            "-W",
+            &timeout_secs.to_string(),
+            target,
+        ])
         .output()
         .context("Failed to execute ping command")?;
 
@@ -149,8 +176,15 @@ fn parse_ping_output(target: &str, output: &str, sent: u32) -> Result<PingStats>
     let severity = worst_severity(assess_rtt(rtt_avg), assess_packet_loss(packet_loss_percent));
 
     Ok(PingStats {
-        target: target.to_string(), sent, received, packet_loss_percent,
-        rtt_min, rtt_max, rtt_avg, jitter, severity,
+        target: target.to_string(),
+        sent,
+        received,
+        packet_loss_percent,
+        rtt_min,
+        rtt_max,
+        rtt_avg,
+        jitter,
+        severity,
     })
 }
 
@@ -193,7 +227,10 @@ pub async fn run_ping_monitor(
     match try_raw_ping(&resolved_targets, config, records).await {
         Ok(stats) => Ok(stats),
         Err(e) => {
-            info!("Raw socket ping unavailable ({}), using OS ping command fallback", e);
+            info!(
+                "Raw socket ping unavailable ({}), using OS ping command fallback",
+                e
+            );
             fallback_ping(&config.targets, config, records)
         }
     }
@@ -221,26 +258,43 @@ async fn try_raw_ping(
         for (i, (name, ip)) in targets.iter().enumerate() {
             target_sent[i] += 1;
 
-            match timeout(config.timeout, ping_raw(&client, *ip, round as u16, config.timeout)).await {
+            match timeout(
+                config.timeout,
+                ping_raw(&client, *ip, round as u16, config.timeout),
+            )
+            .await
+            {
                 Ok(Ok(result)) => {
                     if result.success {
                         target_received[i] += 1;
                         if let Some(rtt) = result.rtt_ms {
                             target_rtts[i].push(rtt);
                             let severity = assess_rtt(rtt);
-                            let detail = if severity == Severity::Ok { String::new() } else { format!("High RTT: {:.1}ms", rtt) };
+                            let detail = if severity == Severity::Ok {
+                                String::new()
+                            } else {
+                                format!("High RTT: {:.1}ms", rtt)
+                            };
                             records.push(MeasurementRecord {
-                                timestamp: Local::now(), measurement_type: "PING".to_string(),
-                                target: name.clone(), value: rtt, unit: "ms".to_string(),
-                                severity: format!("{}", severity), detail,
+                                timestamp: Local::now(),
+                                measurement_type: "PING".to_string(),
+                                target: name.clone(),
+                                value: rtt,
+                                unit: "ms".to_string(),
+                                severity: format!("{}", severity),
+                                detail,
                             });
                             print_ping_result(name, rtt, severity);
                         }
                     } else {
                         records.push(MeasurementRecord {
-                            timestamp: Local::now(), measurement_type: "PING".to_string(),
-                            target: name.clone(), value: 0.0, unit: "ms".to_string(),
-                            severity: "ERROR".to_string(), detail: "Ping timeout".to_string(),
+                            timestamp: Local::now(),
+                            measurement_type: "PING".to_string(),
+                            target: name.clone(),
+                            value: 0.0,
+                            unit: "ms".to_string(),
+                            severity: "ERROR".to_string(),
+                            detail: "Ping timeout".to_string(),
                         });
                         print_ping_timeout(name);
                     }
@@ -248,17 +302,25 @@ async fn try_raw_ping(
                 Ok(Err(e)) => {
                     debug!("Ping error for {}: {}", name, e);
                     records.push(MeasurementRecord {
-                        timestamp: Local::now(), measurement_type: "PING".to_string(),
-                        target: name.clone(), value: 0.0, unit: "ms".to_string(),
-                        severity: "ERROR".to_string(), detail: format!("Ping error: {}", e),
+                        timestamp: Local::now(),
+                        measurement_type: "PING".to_string(),
+                        target: name.clone(),
+                        value: 0.0,
+                        unit: "ms".to_string(),
+                        severity: "ERROR".to_string(),
+                        detail: format!("Ping error: {}", e),
                     });
                     print_ping_timeout(name);
                 }
                 Err(_) => {
                     records.push(MeasurementRecord {
-                        timestamp: Local::now(), measurement_type: "PING".to_string(),
-                        target: name.clone(), value: 0.0, unit: "ms".to_string(),
-                        severity: "ERROR".to_string(), detail: "Ping timeout".to_string(),
+                        timestamp: Local::now(),
+                        measurement_type: "PING".to_string(),
+                        target: name.clone(),
+                        value: 0.0,
+                        unit: "ms".to_string(),
+                        severity: "ERROR".to_string(),
+                        detail: "Ping timeout".to_string(),
                     });
                     print_ping_timeout(name);
                 }
@@ -279,8 +341,15 @@ async fn try_raw_ping(
         };
         let severity = worst_severity(assess_rtt(rtt_avg), assess_packet_loss(packet_loss));
         all_stats.push(PingStats {
-            target: name.clone(), sent: target_sent[i], received: target_received[i],
-            packet_loss_percent: packet_loss, rtt_min, rtt_max, rtt_avg, jitter, severity,
+            target: name.clone(),
+            sent: target_sent[i],
+            received: target_received[i],
+            packet_loss_percent: packet_loss,
+            rtt_min,
+            rtt_max,
+            rtt_avg,
+            jitter,
+            severity,
         });
     }
 
@@ -298,21 +367,37 @@ fn fallback_ping(
         match ping_fallback(target, count, config.timeout) {
             Ok(stats) => {
                 records.push(MeasurementRecord {
-                    timestamp: Local::now(), measurement_type: "PING".to_string(),
-                    target: target.clone(), value: stats.rtt_avg, unit: "ms".to_string(),
+                    timestamp: Local::now(),
+                    measurement_type: "PING".to_string(),
+                    target: target.clone(),
+                    value: stats.rtt_avg,
+                    unit: "ms".to_string(),
                     severity: format!("{}", stats.severity),
-                    detail: format!("loss={:.1}%, jitter={:.1}ms (fallback mode)", stats.packet_loss_percent, stats.jitter),
+                    detail: format!(
+                        "loss={:.1}%, jitter={:.1}ms (fallback mode)",
+                        stats.packet_loss_percent, stats.jitter
+                    ),
                 });
-                println!("  {} {} (avg={:.1}ms, loss={:.1}%, jitter={:.1}ms) [fallback]",
-                    format_severity_icon(stats.severity), target, stats.rtt_avg, stats.packet_loss_percent, stats.jitter);
+                println!(
+                    "  {} {} (avg={:.1}ms, loss={:.1}%, jitter={:.1}ms) [fallback]",
+                    format_severity_icon(stats.severity),
+                    target,
+                    stats.rtt_avg,
+                    stats.packet_loss_percent,
+                    stats.jitter
+                );
                 all_stats.push(stats);
             }
             Err(e) => {
                 warn!("Ping fallback failed for {}: {}", target, e);
                 records.push(MeasurementRecord {
-                    timestamp: Local::now(), measurement_type: "PING".to_string(),
-                    target: target.clone(), value: 0.0, unit: "ms".to_string(),
-                    severity: "ERROR".to_string(), detail: format!("Ping failed: {}", e),
+                    timestamp: Local::now(),
+                    measurement_type: "PING".to_string(),
+                    target: target.clone(),
+                    value: 0.0,
+                    unit: "ms".to_string(),
+                    severity: "ERROR".to_string(),
+                    detail: format!("Ping failed: {}", e),
                 });
             }
         }
@@ -366,7 +451,9 @@ fn worst_severity(a: Severity, b: Severity) -> Severity {
 
 fn rand_id() -> u16 {
     use std::time::SystemTime;
-    let t = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    let t = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
     (t.subsec_nanos() & 0xFFFF) as u16
 }
 
@@ -399,6 +486,9 @@ mod tests {
     fn test_worst_severity() {
         assert_eq!(worst_severity(Severity::Ok, Severity::Ok), Severity::Ok);
         assert_eq!(worst_severity(Severity::Ok, Severity::Warn), Severity::Warn);
-        assert_eq!(worst_severity(Severity::Warn, Severity::Error), Severity::Error);
+        assert_eq!(
+            worst_severity(Severity::Warn, Severity::Error),
+            Severity::Error
+        );
     }
 }

@@ -254,10 +254,7 @@ pub async fn run_switch_diagnosis(
     let path_analysis = run_path_analysis(config, records).await;
 
     // 3. Ping monitoring to Nintendo servers
-    println!(
-        "{}",
-        "▶ Step 3/5: Ping Stability (Nintendo Servers)".bold()
-    );
+    println!("{}", "▶ Step 3/5: Ping Stability (Nintendo Servers)".bold());
     let ping_config = PingConfig {
         targets: ping::switch_targets(),
         count: 1,
@@ -330,11 +327,7 @@ async fn run_path_analysis(
             Some(ip)
         }
         Err(e) => {
-            println!(
-                "  {} Could not detect gateway: {}",
-                "⚠".yellow(),
-                e
-            );
+            println!("  {} Could not detect gateway: {}", "⚠".yellow(), e);
             None
         }
     };
@@ -414,7 +407,11 @@ fn print_path_comparison(gateway: &Option<PingStats>, external: &[PingStats]) {
             icon, gw.target, gw.rtt_avg, gw.packet_loss_percent, gw.jitter
         );
     } else {
-        println!("    {} Gateway: {}", "?".dimmed(), "Could not test".dimmed());
+        println!(
+            "    {} Gateway: {}",
+            "?".dimmed(),
+            "Could not test".dimmed()
+        );
     }
 
     // External
@@ -543,7 +540,8 @@ fn assess_wifi_component(
                 actions.push(ActionItem {
                     priority: ActionPriority::Critical,
                     component: NetworkComponent::WifiAp,
-                    action: "WiFi AP/ルーターの位置を変更する、またはメッシュWiFi/中継器を導入する".to_string(),
+                    action: "WiFi AP/ルーターの位置を変更する、またはメッシュWiFi/中継器を導入する"
+                        .to_string(),
                     reason: format!("WiFi信号が非常に弱い ({} dBm)。-70 dBm 以上が推奨", dbm),
                 });
             } else if dbm < -70 {
@@ -552,7 +550,8 @@ fn assess_wifi_component(
                 actions.push(ActionItem {
                     priority: ActionPriority::High,
                     component: NetworkComponent::WifiAp,
-                    action: "Switchをルーターに近づけるか、5GHz帯のチャンネルを変更する".to_string(),
+                    action: "Switchをルーターに近づけるか、5GHz帯のチャンネルを変更する"
+                        .to_string(),
                     reason: format!("WiFi信号がやや弱い ({} dBm)", dbm),
                 });
             } else if dbm < -60 {
@@ -653,9 +652,11 @@ fn assess_router_component(
             actions.push(ActionItem {
                 priority: ActionPriority::Critical,
                 component: NetworkComponent::Router,
-                action: "ルーターを再起動する。改善しない場合はファームウェアの更新または買い替えを検討"
+                action:
+                    "ルーターを再起動する。改善しない場合はファームウェアの更新または買い替えを検討"
+                        .to_string(),
+                reason: "ゲートウェイまでは正常だが、外部への転送でパケロスが発生している"
                     .to_string(),
-                reason: "ゲートウェイまでは正常だが、外部への転送でパケロスが発生している".to_string(),
             });
         }
 
@@ -669,29 +670,89 @@ fn assess_router_component(
         }
     }
 
-    // MTU issues often indicate router PPPoE or NAT config
-    let min_mtu = mtu_results
+    // MTU analysis: detect router degradation vs config issues
+    let valid_mtus: Vec<u32> = mtu_results
         .iter()
         .filter(|r| r.max_mtu > 0)
         .map(|r| r.max_mtu)
-        .min()
-        .unwrap_or(1500);
+        .collect();
+    let min_mtu = valid_mtus.iter().copied().min().unwrap_or(1500);
+    let max_mtu = valid_mtus.iter().copied().max().unwrap_or(1500);
 
-    if min_mtu < 1400 && min_mtu > 0 {
-        score += 25;
+    // Check for inconsistent MTU across targets (sign of router instability)
+    if valid_mtus.len() >= 2 && max_mtu > 0 && min_mtu > 0 {
+        let mtu_diff = max_mtu - min_mtu;
+        if mtu_diff > 200 {
+            score += 35;
+            evidence.push(format!(
+                "Inconsistent MTU across targets ({}–{} bytes, diff {}). Router may be in a degraded state",
+                min_mtu, max_mtu, mtu_diff
+            ));
+            actions.push(ActionItem {
+                priority: ActionPriority::High,
+                component: NetworkComponent::Router,
+                action: "ルーターを再起動する。経路ごとにMTUが大きく異なるのはルーターの一時的な不具合の兆候"
+                    .to_string(),
+                reason: format!(
+                    "経路によってMTUが{}～{}bytesとばらついている（差: {}bytes）。ルーターのパケット処理が不安定",
+                    min_mtu, max_mtu, mtu_diff
+                ),
+            });
+        }
+    }
+
+    if min_mtu < 1200 && min_mtu > 0 {
+        // Abnormally low MTU → likely router hardware degradation, not just PPPoE
+        score += 40;
         evidence.push(format!(
-            "Low MTU ({} bytes) suggests PPPoE overhead or router misconfiguration",
+            "Abnormally low MTU ({} bytes). Router may need restart or replacement",
+            min_mtu
+        ));
+        actions.push(ActionItem {
+            priority: ActionPriority::Critical,
+            component: NetworkComponent::Router,
+            action: "まずルーターを再起動する。再起動後もMTUが低い場合はルーターの老朽化・故障を疑い、買い替えを検討"
+                .to_string(),
+            reason: format!(
+                "MTUが{}bytesと異常に低い。PPPoE/VPN設定だけでは説明できない値であり、ルーターのハードウェア劣化（メモリリーク、過熱等）で一時的にパケット処理能力が低下している可能性がある",
+                min_mtu
+            ),
+        });
+        actions.push(ActionItem {
+            priority: ActionPriority::Medium,
+            component: NetworkComponent::Router,
+            action: format!(
+                "再起動で改善しない場合、SwitchのMTUを{}に手動設定する（設定 > インターネット > 詳細設定）",
+                min_mtu
+            ),
+            reason: "ルーター側の問題が解消できない場合の回避策".to_string(),
+        });
+    } else if min_mtu < 1400 && min_mtu > 0 {
+        // Moderately low MTU → likely PPPoE or config issue
+        score += 20;
+        evidence.push(format!(
+            "Low MTU ({} bytes) suggests PPPoE overhead or router configuration",
             min_mtu
         ));
         actions.push(ActionItem {
             priority: ActionPriority::Medium,
             component: NetworkComponent::Router,
+            action: "ルーターを再起動する。改善しない場合はPPPoE設定のMSS Clampingを確認"
+                .to_string(),
+            reason: format!(
+                "MTUが{}bytesとやや低い。PPPoE接続では一般的だが、まず再起動で改善するか確認すべき",
+                min_mtu
+            ),
+        });
+        actions.push(ActionItem {
+            priority: ActionPriority::Low,
+            component: NetworkComponent::Router,
             action: format!(
-                "SwitchのMTU設定を{}に変更する（設定 > インターネット > 詳細設定）。ルーターでPPPoE使用時はMSS Clamping設定を確認",
+                "SwitchのMTU設定を{}に変更する（設定 > インターネット > 詳細設定）",
                 min_mtu
             ),
             reason: format!(
-                "MTUが{}byteと低い。PPPoE接続やVPN使用時に発生しやすい",
+                "MTUが{}byteと低い。Switch側でMTUを合わせることでフラグメンテーションを回避できる",
                 min_mtu
             ),
         });
@@ -770,10 +831,7 @@ fn assess_isp_component(
         let ext_rtt = if path.external_stats.is_empty() {
             0.0
         } else {
-            path.external_stats
-                .iter()
-                .map(|s| s.rtt_avg)
-                .sum::<f64>()
+            path.external_stats.iter().map(|s| s.rtt_avg).sum::<f64>()
                 / path.external_stats.len() as f64
         };
 
@@ -800,14 +858,18 @@ fn assess_isp_component(
     let nintendo_stats: Vec<&PingStats> = ping_stats
         .iter()
         .filter(|s| {
-            s.target.contains("nintendo") || s.target.contains("eshop") || s.target.contains("ctest")
+            s.target.contains("nintendo")
+                || s.target.contains("eshop")
+                || s.target.contains("ctest")
         })
         .collect();
 
     if !nintendo_stats.is_empty() {
-        let nintendo_loss: f64 =
-            nintendo_stats.iter().map(|s| s.packet_loss_percent).sum::<f64>()
-                / nintendo_stats.len() as f64;
+        let nintendo_loss: f64 = nintendo_stats
+            .iter()
+            .map(|s| s.packet_loss_percent)
+            .sum::<f64>()
+            / nintendo_stats.len() as f64;
 
         let generic_loss = if path.external_stats.is_empty() {
             0.0
@@ -884,18 +946,22 @@ fn assess_dns_component(
 
     if gateway_dns_total > 0 && gateway_dns_failures > 0 && external_dns_failures == 0 {
         score += 50;
-        evidence.push("Gateway DNS failing but external DNS servers work → Router DNS issue".to_string());
+        evidence.push(
+            "Gateway DNS failing but external DNS servers work → Router DNS issue".to_string(),
+        );
         actions.push(ActionItem {
             priority: ActionPriority::High,
             component: NetworkComponent::DnsConfig,
-            action: "SwitchのDNS設定を手動で 8.8.8.8 / 1.1.1.1 に変更する（ルーターのDNSが不安定）".to_string(),
-            reason: "ルーターのDNSサーバーが応答に失敗しているが、外部DNS（Google/Cloudflare）は正常".to_string(),
+            action: "SwitchのDNS設定を手動で 8.8.8.8 / 1.1.1.1 に変更する（ルーターのDNSが不安定）"
+                .to_string(),
+            reason:
+                "ルーターのDNSサーバーが応答に失敗しているが、外部DNS（Google/Cloudflare）は正常"
+                    .to_string(),
         });
     } else if external_dns_failures > 0 && gateway_dns_failures == 0 && gateway_dns_total > 0 {
         score += 30;
-        evidence.push(
-            "External DNS failing but gateway DNS works → ISP DNS routing issue".to_string(),
-        );
+        evidence
+            .push("External DNS failing but gateway DNS works → ISP DNS routing issue".to_string());
     } else if failure_rate > 50.0 {
         score += 70;
         evidence.push(format!(
@@ -905,7 +971,8 @@ fn assess_dns_component(
         actions.push(ActionItem {
             priority: ActionPriority::Critical,
             component: NetworkComponent::DnsConfig,
-            action: "DNSサーバーの設定を確認する。ルーターとSwitchの両方で 8.8.8.8 に変更を推奨".to_string(),
+            action: "DNSサーバーの設定を確認する。ルーターとSwitchの両方で 8.8.8.8 に変更を推奨"
+                .to_string(),
             reason: format!("DNS解決の失敗率が{:.0}%と非常に高い", failure_rate),
         });
     } else if failure_rate > 10.0 {
@@ -914,7 +981,10 @@ fn assess_dns_component(
     }
 
     // Check DNS response time
-    let successful_times: Vec<f64> = dns_results.iter().filter_map(|r| r.response_time_ms).collect();
+    let successful_times: Vec<f64> = dns_results
+        .iter()
+        .filter_map(|r| r.response_time_ms)
+        .collect();
     if !successful_times.is_empty() {
         let avg_time = successful_times.iter().sum::<f64>() / successful_times.len() as f64;
         if avg_time > 200.0 {
@@ -978,7 +1048,10 @@ fn determine_primary_suspect(components: &[ComponentHealth]) -> (NetworkComponen
     match worst {
         Some((component, score)) if score > 30 => {
             // Confidence = how much the worst stands out from the average
-            let avg: f64 = components.iter().map(|c| c.severity_score as f64).sum::<f64>()
+            let avg: f64 = components
+                .iter()
+                .map(|c| c.severity_score as f64)
+                .sum::<f64>()
                 / components.len() as f64;
             let confidence = if avg > 0.0 {
                 ((score as f64 - avg) / 100.0 + 0.5).clamp(0.3, 0.95)
@@ -1217,16 +1290,10 @@ fn calculate_ping_score(stats: &[PingStats], recommendations: &mut Vec<String>) 
         stats.iter().map(|s| s.packet_loss_percent).sum::<f64>() / stats.len() as f64;
     if avg_loss > 5.0 {
         score += 30;
-        recommendations.push(format!(
-            "🔴 High packet loss ({:.1}%).",
-            avg_loss
-        ));
+        recommendations.push(format!("🔴 High packet loss ({:.1}%).", avg_loss));
     } else if avg_loss > 1.0 {
         score += 20;
-        recommendations.push(format!(
-            "🟡 Moderate packet loss ({:.1}%).",
-            avg_loss
-        ));
+        recommendations.push(format!("🟡 Moderate packet loss ({:.1}%).", avg_loss));
     } else if avg_loss > 0.0 {
         score += 10;
     }
@@ -1307,16 +1374,10 @@ fn calculate_jitter_score(stats: &[PingStats], recommendations: &mut Vec<String>
     let avg_jitter: f64 = stats.iter().map(|s| s.jitter).sum::<f64>() / stats.len() as f64;
 
     if avg_jitter > 50.0 {
-        recommendations.push(format!(
-            "🔴 Very high jitter ({:.1}ms).",
-            avg_jitter
-        ));
+        recommendations.push(format!("🔴 Very high jitter ({:.1}ms).", avg_jitter));
         15
     } else if avg_jitter > 20.0 {
-        recommendations.push(format!(
-            "🟡 Elevated jitter ({:.1}ms).",
-            avg_jitter
-        ));
+        recommendations.push(format!("🟡 Elevated jitter ({:.1}ms).", avg_jitter));
         10
     } else if avg_jitter > 10.0 {
         5
@@ -1479,10 +1540,7 @@ fn print_diagnosis_report(risk: &RiskScore) {
 
 /// Print root cause analysis section
 fn print_root_cause_analysis(rca: &RootCauseAnalysis) {
-    println!(
-        "\n  {}",
-        "═══ Root Cause Analysis ═══".bold().cyan()
-    );
+    println!("\n  {}", "═══ Root Cause Analysis ═══".bold().cyan());
 
     // Network path diagram
     println!("\n  {}", "Network Path Health:".bold());
@@ -1502,7 +1560,10 @@ fn print_root_cause_analysis(rca: &RootCauseAnalysis) {
         let bar = component_bar(comp.severity_score);
         println!(
             "    {} {:<25} [{}] {}",
-            icon, comp.component.to_string(), bar, color_status
+            icon,
+            comp.component.to_string(),
+            bar,
+            color_status
         );
 
         // Show evidence (compact)
@@ -1552,11 +1613,7 @@ fn print_root_cause_analysis(rca: &RootCauseAnalysis) {
                 item.action,
                 item.component
             );
-            println!(
-                "       {} {}",
-                "理由:".dimmed(),
-                item.reason.dimmed()
-            );
+            println!("       {} {}", "理由:".dimmed(), item.reason.dimmed());
         }
     }
 }
